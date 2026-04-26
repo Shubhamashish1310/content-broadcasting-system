@@ -4,7 +4,7 @@ const uploadContent = async ({ title, description, subject, file, uploaded_by, s
   if (!title || !subject || !file) {
     throw new Error('Title, subject and file are required');
   }
-
+ const filePath = file.path.replace(/\\/g, '/');
   const result = await pool.query(
     `INSERT INTO content 
       (title, description, subject, file_url, file_type, file_size, uploaded_by, status, start_time, end_time, rotation_duration)

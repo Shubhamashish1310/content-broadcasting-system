@@ -8,9 +8,11 @@ app.use('/uploads', express.static('uploads'));
 // Routes
 const authRoutes = require('./routes/auth.routes');
 const contentRoutes = require('./routes/content.routes');
+const approvalRoutes = require('./routes/approval.routes');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/content', contentRoutes);
+app.use('/api/approval', approvalRoutes);
 
 // Health check
 app.get('/health', (req, res) => {
