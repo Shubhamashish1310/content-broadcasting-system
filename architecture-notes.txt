@@ -1,0 +1,135 @@
+CONTENT BROADCASTING SYSTEM - ARCHITECTURE NOTES
+=================================================
+
+1. AUTHENTICATION & RBAC FLOW
+------------------------------
+- JWT-based authentication using jsonwebtoken
+- Passwords hashed using bcryptjs (salt rounds: 10)
+- On login, a signed JWT token is returned containing { id, role }
+- Every protected route passes through authenticate middleware
+  which verifies the token from Authorization: Bearer <token> header
+- authorize(...roles) middleware checks req.user.role against allowed roles
+- Principal and Teacher permissions are strictly separated:
+  * Teacher: upload content, view own content
+  * Principal: view all content, approve/reject content
+
+2. SUBJECT-BASED SYSTEM DESIGN
+-------------------------------
+- Content is tagged with a subject (maths, science, computer, etc.)
+- Each teacher can upload multiple content items per subject
+- The public broadcasting API groups content by subject
+- Each subject has its own independent rotation cycle
+- This allows simultaneous broadcasting of different subjects
+
+3. UPLOAD HANDLING APPROACH
+----------------------------
+- Multer is used for multipart/form-data file handling
+- Files are stored in local /uploads directory
+- Allowed formats: JPG, PNG, GIF only (validated via mimetype)
+- Max file size: 10MB (enforced by multer limits)
+- Files are saved with unique timestamped names to avoid conflicts
+- File path is normalized (backslashes to forward slashes) for cross-platform compatibility
+- S3 upload can be added as a drop-in replacement for disk storage
+
+4. APPROVAL WORKFLOW DESIGN
+----------------------------
+Content lifecycle:
+  uploaded → pending → approved / rejected
+
+- On upload, content status is set to 'pending' automatically
+- Only principal can approve or reject content
+- Rejection requires a mandatory rejection_reason
+- Approved content becomes eligible for broadcasting
+- Rejected content stores the reason visible to teacher
+- approved_by and approved_at are recorded for audit trail
+
+5. SCHEDULING / ROTATION LOGIC (MOST IMPORTANT)
+-------------------------------------------------
+This is the core business logic of the system.
+
+How it works:
+- Teacher sets start_time and end_time when uploading content
+- Content is only eligible if:
+  * status = 'approved'
+  * current time >= start_time
+  * current time <= end_time
+
+Rotation Algorithm:
+- All eligible content for a teacher is grouped by subject
+- For each subject group, rotation is calculated as follows:
+  a) Find the earliest start_time among all items (anchor point)
+  b) Calculate elapsed minutes since anchor: (now - anchor) / 60000
+  c) Calculate total cycle duration: sum of all rotation_duration values
+  d) Find position in current cycle: elapsed % totalCycleDuration
+  e) Walk through items accumulating durations until position is covered
+  f) That item is the currently active content
+
+Example:
+  Maths: [A=5min, B=5min, C=5min] → total cycle = 15min
+  At minute 0-4  → A is active
+  At minute 5-9  → B is active
+  At minute 10-14 → C is active
+  At minute 15   → back to A (loops)
+
+Edge Cases Handled:
+  - No approved content → return "No content available"
+  - Approved but no start/end time → not shown
+  - Outside time window → not shown
+  - Invalid teacher id → return "No content available"
+  - Single content item → always shown (no rotation needed)
+
+6. DATABASE DESIGN DECISIONS
+------------------------------
+Tables:
+  users          → stores principals and teachers with role-based access
+  content        → stores all uploaded content with full lifecycle fields
+  content_slots  → groups content by subject per teacher
+  content_schedule → manages rotation order and duration per slot
+
+- UUID primary keys used throughout for security and scalability
+- Foreign key constraints maintain referential integrity
+- status field uses CHECK constraint to enforce valid values
+- approved_by references users table (principal who approved)
+- Timestamps (created_at, approved_at) enable full audit trail
+
+7. FOLDER STRUCTURE
+--------------------
+src/
+  controllers/   → request/response handling only
+  routes/        → route definitions and middleware chaining
+  services/      → all business logic lives here
+  middlewares/   → auth, upload, error handling
+  models/        → (available for ORM integration if needed)
+  utils/         → jwt helpers, shared utilities
+  config/        → db connection, migrations
+uploads/         → local file storage
+
+8. MIDDLEWARE USAGE
+--------------------
+- authenticate  → verifies JWT on every protected route
+- authorize     → checks role before allowing access
+- upload        → multer middleware for file handling
+- handleUpload  → wraps multer to catch and format errors properly
+
+9. SCALABILITY APPROACH
+------------------------
+Caching:
+  - Redis can cache /content/live responses with short TTL (30s)
+  - Invalidate cache on approval or content update
+
+Rate Limiting:
+  - express-rate-limit can protect public /content/live endpoint
+  - Prevents abuse from students hitting API too frequently
+
+Queue:
+  - Bull queue (Redis-backed) can handle file uploads asynchronously
+  - Useful when adding S3 upload, image processing, or notifications
+
+S3 Storage:
+  - Multer-S3 can replace disk storage with zero changes to controller
+  - Files served via CloudFront CDN for performance
+
+Database:
+  - Connection pooling already configured via pg.Pool
+  - Indexes can be added on (uploaded_by, status, subject) for fast queries
+  - Read replicas can be added for broadcasting API under high load
