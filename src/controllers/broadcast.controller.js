@@ -4,8 +4,8 @@ const pool = require('../config/db');
 const getLiveContent = async (req, res) => {
   try {
     const { teacherId } = req.params;
+    const { subject } = req.query; // optional ?subject=maths
 
-    // Check if teacher exists
     const teacherResult = await pool.query(
       `SELECT id, name FROM users WHERE id = $1 AND role = 'teacher'`,
       [teacherId]
@@ -19,7 +19,7 @@ const getLiveContent = async (req, res) => {
       });
     }
 
-    const activeContent = await schedulingService.getLiveContent(teacherId);
+    const activeContent = await schedulingService.getLiveContent(teacherId, subject);
 
     if (!activeContent) {
       return res.status(200).json({
